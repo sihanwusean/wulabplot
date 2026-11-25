@@ -68,15 +68,17 @@ and high-impact publications.
 }
 
 \examples{
+\donttest{
 library(ggplot2)
 p <- ggplot(mtcars, aes(wt, mpg)) +
   geom_point() +
   theme_wulab()
 
 # Save using filename as first positional argument (matching ggsave)
-save_wulab("Figure_1A.pdf", p, type = "2x2")
+save_wulab(tempfile(fileext = ".pdf"), p, type = "2x2")
 
 # Save last_plot() with automatic .pdf extension
-save_wulab("Figure_1A", type = "2x2")
+save_wulab(tempfile(), type = "2x2")
+}
 
 }

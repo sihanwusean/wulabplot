@@ -44,6 +44,9 @@
 #' @name wulab_colors
 NULL
 
+# Suppress R CMD check NOTEs for ggplot2 aes() column names
+utils::globalVariables(c("x", "y", "hex", "id", "type", "label_col", "w", "h", "label", "text_col", "name", "col"))
+
 # --- INTERNAL HELPERS ---
 
 # Internal Helper: Determine text color (black/white) based on background HEX for readability
@@ -117,12 +120,14 @@ NULL
 
 # Internal Helper: Select and handle the palette function
 .get_pal_fn <- function(type, pal_vec) {
+  type <- match.arg(type, names(.wulab_palettes))
   if (grepl("^(sequential|diverging|teal|magenta)", type)) {
     # For gradients: Always interpolate to the requested 'n'
     function(n) grDevices::colorRampPalette(pal_vec)(n)
   } else {
     # For qualitative/UMAP: Pick exact colors or recycle if n is too large
     function(n) {
+      if (n <= 0) return(character(0))
       if (n > length(pal_vec)) {
         warning(sprintf(
           "Wu Lab Palette Alert: Requested %d colors, but only %d available in '%s'. Colors will be recycled.",
@@ -131,9 +136,18 @@ NULL
         # Recycle the palette to match the required length
         pal_vec <- rep(pal_vec, length.out = n)
       }
-      pal_vec[1:n]
+      pal_vec[seq_len(n)]
     }
   }
+}
+
+# Internal Helper: Version-safe discrete_scale wrapper (ggplot2 < 3.5.0 requires scale_name)
+.wulab_discrete_scale <- function(aesthetics, palette, na.value, extra_args = list()) {
+  base_args <- list(aesthetics = aesthetics, palette = palette, na.value = na.value)
+  if (utils::packageVersion("ggplot2") < "3.5.0") {
+    base_args$scale_name <- "wulab"
+  }
+  do.call(ggplot2::discrete_scale, c(base_args, extra_args))
 }
 
 # The Plotting Engine
@@ -453,17 +467,14 @@ show_wulab_colors <- function(filename = NULL, dpi = 300) {
     grobs[[i]]$widths <- max_width
   }
 
-  p1_panel_row <- g1$layout$t[g1$layout$name == "panel"]
-  g1$heights[p1_panel_row] <- grid::unit(1.25, "null")
-  grobs[[1]] <- g1
+  p1_panel_row <- grobs[[1]]$layout$t[grobs[[1]]$layout$name == "panel"]
+  grobs[[1]]$heights[p1_panel_row] <- grid::unit(1.25, "null")
 
-  p4_panel_row <- g4$layout$t[g4$layout$name == "panel"]
-  g4$heights[p4_panel_row] <- grid::unit(1.15, "null")
-  grobs[[4]] <- g4
+  p4_panel_row <- grobs[[4]]$layout$t[grobs[[4]]$layout$name == "panel"]
+  grobs[[4]]$heights[p4_panel_row] <- grid::unit(1.15, "null")
 
-  p5_panel_row <- g5$layout$t[g5$layout$name == "panel"]
-  g5$heights[p5_panel_row] <- grid::unit(1.15, "null")
-  grobs[[5]] <- g5
+  p5_panel_row <- grobs[[5]]$layout$t[grobs[[5]]$layout$name == "panel"]
+  grobs[[5]]$heights[p5_panel_row] <- grid::unit(1.15, "null")
 
   stacked_gt <- do.call(rbind, grobs)
 
@@ -536,16 +547,21 @@ show_color_sequential <- function(n = 9, type = c("teal", "magenta")) {
     type <- n
     n <- 9
   }
+  if (!is.numeric(n) || length(n) != 1 || n < 1) {
+    stop("Wu Lab Error: 'n' must be a positive integer.")
+  }
   if (length(type) > 1) type <- type[1]
   type_clean <- tolower(type)
   if (grepl("magenta", type_clean)) {
     pal_key <- "sequential-magenta"
     pal_name <- paste0("Sequential Magenta (n=", n, ")")
-    rec_msg <- "For the most accurate magenta sequential gradient, we recommend:\nscale_fill_gradient2(low = '#fee08b', mid = '#bb2649', high = '#4a0e2e')"
-  } else {
+    rec_msg <- "For continuous gradients, use scale_fill_wulab(type = 'sequential-magenta') or scale_fill_gradientn(colors = c('#fee08b', '#bb2649', '#4a0e2e'))."
+  } else if (grepl("teal|sequential", type_clean)) {
     pal_key <- "sequential-teal"
     pal_name <- paste0("Sequential Teal (n=", n, ")")
-    rec_msg <- "For the most accurate sequential gradient, we recommend a strictly monotonic and linear palette, such as:\nscale_fill_gradient2(low = '#ffffff', mid = '#8ba6bb', high = '#184e77')"
+    rec_msg <- "For continuous gradients, use scale_fill_wulab(type = 'sequential') or scale_fill_gradientn(colors = c('#d9ed92', '#52b69a', '#184e77'))."
+  } else {
+    stop("Wu Lab Error: Unknown sequential type '", type, "'. Choose 'teal' or 'magenta'.")
   }
   .plot_wulab_ref(
     hex = grDevices::colorRampPalette(.get_wulab_pal(pal_key))(n),
@@ -563,16 +579,21 @@ show_color_sequential_hc <- function(n = 9, type = c("teal", "magenta")) {
     type <- n
     n <- 9
   }
+  if (!is.numeric(n) || length(n) != 1 || n < 1) {
+    stop("Wu Lab Error: 'n' must be a positive integer.")
+  }
   if (length(type) > 1) type <- type[1]
   type_clean <- tolower(type)
   if (grepl("magenta", type_clean)) {
     pal_key <- "sequential-magenta-hc"
     pal_name <- paste0("Sequential Magenta High-Contrast (n=", n, ")")
     rec_msg <- "Unidirectional heatmaps with a pure white baseline transitioning into Viva Magenta and Deep Plum."
-  } else {
+  } else if (grepl("teal|sequential", type_clean)) {
     pal_key <- "sequential-teal-hc"
     pal_name <- paste0("Sequential Teal High-Contrast (n=", n, ")")
-    rec_msg <- "For the most accurate sequential gradient, we recommend a strictly monotonic and linear palette, such as:\nscale_fill_gradient2(low = '#ffffff', mid = '#8ba6bb', high = '#184e77')"
+    rec_msg <- "Unidirectional heatmaps with a pure white baseline transitioning into Teal and Moroccan Blue."
+  } else {
+    stop("Wu Lab Error: Unknown sequential type '", type, "'. Choose 'teal' or 'magenta'.")
   }
   .plot_wulab_ref(
     hex = grDevices::colorRampPalette(.get_wulab_pal(pal_key))(n),
@@ -586,11 +607,14 @@ show_color_sequential_hc <- function(n = 9, type = c("teal", "magenta")) {
 #' @param n (Required) Numeric. Number of colors to display (default = 9).
 #' @export
 show_color_diverging <- function(n = 9) {
+  if (!is.numeric(n) || length(n) != 1 || n < 1) {
+    stop("Wu Lab Error: 'n' must be a positive integer.")
+  }
   .plot_wulab_ref(
     hex = grDevices::colorRampPalette(.get_wulab_pal("diverging"))(n),
     palette_name = paste0("Diverging (n=", n, ")"),
     usage_msg = "Contrasting discrete data (e.g., inhibition vs. activation).",
-    recommend_msg = "For bi-directional gradients (e.g., heatmaps), we recommend native gradient functions, such as:\nscale_fill_gradient2(low = '#b03300', mid = '#ffffff', high = '#026294')."
+    recommend_msg = "For bi-directional gradients (e.g., heatmaps), use scale_fill_wulab(type = 'diverging', midpoint = 0) or scale_fill_gradient2(low = '#b03300', mid = '#ffffff', high = '#026294')."
   )
 }
 
@@ -603,6 +627,29 @@ show_color_umap <- function() {
     usage_msg = "Discrete clusters (e.g., Seurat/Scanpy output).",
     show_greys = FALSE
   )
+}
+
+# Internal Helper: Build a concrete continuous ggplot2 scale for a normalized palette type
+.build_continuous_wulab_scale <- function(aesthetics, type, pal_vec, na_val, midpoint = NULL, limits = NULL, oob = scales::squish, extra_args = list()) {
+  scale_args <- extra_args
+  if (!is.null(limits)) {
+    scale_args$limits <- limits
+    scale_args$oob <- oob
+  }
+
+  is_fill <- "fill" %in% aesthetics
+  if (type == "diverging") {
+    mid_val  <- if (is.null(midpoint)) 0 else midpoint
+    low_col  <- pal_vec[1]
+    mid_col  <- if (length(pal_vec) >= 3) pal_vec[2] else "#ffffff"
+    high_col <- if (length(pal_vec) >= 3) pal_vec[3] else pal_vec[length(pal_vec)]
+    fn <- if (is_fill) ggplot2::scale_fill_gradient2 else ggplot2::scale_color_gradient2
+    do.call(fn, c(list(low = low_col, mid = mid_col, high = high_col,
+                       midpoint = mid_val, na.value = na_val), scale_args))
+  } else {
+    fn <- if (is_fill) ggplot2::scale_fill_gradientn else ggplot2::scale_color_gradientn
+    do.call(fn, c(list(colors = pal_vec, na.value = na_val), scale_args))
+  }
 }
 
 # Internal Helper: Auto-detecting GGProto Scale
@@ -626,69 +673,57 @@ show_color_umap <- function() {
     if (length(aesthetics) == 0) return()
 
     x <- df[[aesthetics[1]]]
-    is_disc <- !is.numeric(x)
+    is_disc <- is.factor(x) || is.character(x) || is.logical(x)
 
-    pal_vec <- .get_wulab_pal(self$type, self$reverse)
+    type_norm <- match.arg(self$type, names(.wulab_palettes))
+    pal_vec <- .get_wulab_pal(type_norm, self$reverse)
     na_val  <- .get_na_color(self$na.color)
 
     if (is_disc) {
       if (!is.null(self$limits)) {
         warning("limits parameter is intended for continuous scales and is ignored for discrete data.")
       }
-      real_sc <- do.call(
-        ggplot2::discrete_scale,
-        c(list(aesthetics = self$aesthetics,
-               palette = .get_pal_fn(self$type, pal_vec),
-               na.value = na_val), self$args)
+      real_sc <- .wulab_discrete_scale(
+        aesthetics = self$aesthetics,
+        palette = .get_pal_fn(type_norm, pal_vec),
+        na.value = na_val,
+        extra_args = self$args
       )
     } else {
       scale_args <- self$args
-      if (!is.null(self$limits)) {
-        if (!"limits" %in% names(scale_args)) scale_args$limits <- self$limits
-        if (!"oob" %in% names(scale_args)) scale_args$oob <- self$oob
+      if (inherits(x, "Date") && is.null(scale_args$trans) && is.null(scale_args$transform)) {
+        scale_args$trans <- "date"
+      } else if (inherits(x, "POSIXct") && is.null(scale_args$trans) && is.null(scale_args$transform)) {
+        scale_args$trans <- "time"
       }
-
-      if (self$type == "diverging") {
-        mid_val  <- if (is.null(self$midpoint)) 0 else self$midpoint
-        low_col  <- pal_vec[1]
-        mid_col  <- if (length(pal_vec) >= 3) pal_vec[2] else "#ffffff"
-        high_col <- if (length(pal_vec) >= 3) pal_vec[3] else pal_vec[length(pal_vec)]
-
-        if ("fill" %in% self$aesthetics) {
-          real_sc <- do.call(
-            ggplot2::scale_fill_gradient2,
-            c(list(low = low_col, mid = mid_col, high = high_col,
-                   midpoint = mid_val, na.value = na_val), scale_args)
-          )
-        } else {
-          real_sc <- do.call(
-            ggplot2::scale_color_gradient2,
-            c(list(low = low_col, mid = mid_col, high = high_col,
-                   midpoint = mid_val, na.value = na_val), scale_args)
-          )
-        }
-      } else {
-        if ("fill" %in% self$aesthetics) {
-          real_sc <- do.call(
-            ggplot2::scale_fill_gradientn,
-            c(list(colors = pal_vec, na.value = na_val), scale_args)
-          )
-        } else {
-          real_sc <- do.call(
-            ggplot2::scale_color_gradientn,
-            c(list(colors = pal_vec, na.value = na_val), scale_args)
-          )
-        }
-      }
+      real_sc <- .build_continuous_wulab_scale(
+        aesthetics = self$aesthetics,
+        type = type_norm,
+        pal_vec = pal_vec,
+        na_val = na_val,
+        midpoint = self$midpoint,
+        limits = self$limits,
+        oob = self$oob,
+        extra_args = scale_args
+      )
     }
     self$actual_scale <- real_sc
     self$guide <- real_sc$guide
+    self$name <- real_sc$name
+    self$na.value <- real_sc$na.value
+    self$range <- real_sc$range
+  },
+
+  reset = function(self) {
+    self$actual_scale <- NULL
+    self$range <- NULL
   },
 
   clone = function(self) {
     new <- ggplot2::ggproto(NULL, self)
     if (!is.null(self$actual_scale)) {
       new$actual_scale <- self$actual_scale$clone()
+      new$range <- new$actual_scale$range
     }
     new
   },
@@ -704,11 +739,17 @@ show_color_umap <- function() {
 
   train_df = function(self, df, ...) {
     self$init_scale(df)
-    if (!is.null(self$actual_scale)) self$actual_scale$train_df(df, ...)
+    if (!is.null(self$actual_scale)) {
+      self$actual_scale$train_df(df, ...)
+      self$range <- self$actual_scale$range
+    }
   },
 
   train = function(self, x, ...) {
-    if (!is.null(self$actual_scale)) self$actual_scale$train(x, ...)
+    if (!is.null(self$actual_scale)) {
+      self$actual_scale$train(x, ...)
+      self$range <- self$actual_scale$range
+    }
   },
 
   map_df = function(self, df, ...) {
@@ -750,8 +791,59 @@ show_color_umap <- function() {
 
   make_title = function(self, ...) {
     if (!is.null(self$actual_scale)) self$actual_scale$make_title(...) else NULL
+  },
+
+  get_transformation = function(self, ...) {
+    if (!is.null(self$actual_scale)) self$actual_scale$get_transformation(...) else scales::identity_trans()
   }
 )
+
+# Internal Helper: Unified constructor for scale_color_wulab() and scale_fill_wulab()
+.make_wulab_scale <- function(aesthetics, type, discrete, na.color, reverse, midpoint, limits, oob, ...) {
+  type <- match.arg(type, names(.wulab_palettes))
+  if (!is.null(discrete) && (!is.logical(discrete) || length(discrete) != 1 || is.na(discrete))) {
+    stop("Wu Lab Error: 'discrete' must be TRUE, FALSE, or NULL.")
+  }
+
+  if (isTRUE(discrete)) {
+    if (!is.null(limits)) {
+      warning("limits parameter is intended for continuous scales and is ignored for discrete data.")
+    }
+    pal_vec <- .get_wulab_pal(type, reverse)
+    na_val  <- .get_na_color(na.color)
+    .wulab_discrete_scale(
+      aesthetics = aesthetics,
+      palette = .get_pal_fn(type, pal_vec),
+      na.value = na_val,
+      extra_args = list(...)
+    )
+  } else if (isFALSE(discrete)) {
+    pal_vec <- .get_wulab_pal(type, reverse)
+    na_val  <- .get_na_color(na.color)
+    .build_continuous_wulab_scale(
+      aesthetics = aesthetics,
+      type = type,
+      pal_vec = pal_vec,
+      na_val = na_val,
+      midpoint = midpoint,
+      limits = limits,
+      oob = oob,
+      extra_args = list(...)
+    )
+  } else {
+    ggplot2::ggproto(
+      NULL, .ScaleWulabAuto,
+      aesthetics = aesthetics,
+      type = type,
+      na.color = na.color,
+      reverse = reverse,
+      midpoint = midpoint,
+      limits = limits,
+      oob = oob,
+      args = list(...)
+    )
+  }
+}
 
 # --- EXPORTED GGPLOT2 SCALES ---
 
@@ -770,75 +862,11 @@ show_color_umap <- function() {
 #' @param ... Other arguments passed to \code{discrete_scale}, \code{scale_fill_gradient2}, or \code{scale_fill_gradientn}.
 #' @export
 scale_color_wulab <- function(type = "qualitative-deep", discrete = NULL, na.color = "G2", reverse = FALSE, midpoint = NULL, limits = NULL, oob = scales::squish, ...) {
-  if (isTRUE(discrete)) {
-    if (!is.null(limits)) {
-      warning("limits parameter is intended for continuous scales and is ignored for discrete data.")
-    }
-    pal_vec <- .get_wulab_pal(type, reverse)
-    na_val  <- .get_na_color(na.color)
-    ggplot2::discrete_scale(aesthetics = "colour",
-                            palette = .get_pal_fn(type, pal_vec),
-                            na.value = na_val, ...)
-  } else if (isFALSE(discrete)) {
-    pal_vec <- .get_wulab_pal(type, reverse)
-    na_val  <- .get_na_color(na.color)
-    scale_args <- list(...)
-    if (!is.null(limits)) {
-      if (!"limits" %in% names(scale_args)) scale_args$limits <- limits
-      if (!"oob" %in% names(scale_args)) scale_args$oob <- oob
-    }
-
-    if (type == "diverging") {
-      mid_val  <- if (is.null(midpoint)) 0 else midpoint
-      low_col  <- pal_vec[1]
-      mid_col  <- if (length(pal_vec) >= 3) pal_vec[2] else "#ffffff"
-      high_col <- if (length(pal_vec) >= 3) pal_vec[3] else pal_vec[length(pal_vec)]
-      do.call(ggplot2::scale_color_gradient2,
-              c(list(low = low_col, mid = mid_col, high = high_col,
-                     midpoint = mid_val, na.value = na_val), scale_args))
-    } else {
-      do.call(ggplot2::scale_color_gradientn,
-              c(list(colors = pal_vec, na.value = na_val), scale_args))
-    }
-  } else {
-    ggplot2::ggproto(NULL, .ScaleWulabAuto, aesthetics = "colour", type = type, na.color = na.color, reverse = reverse, midpoint = midpoint, limits = limits, oob = oob, args = list(...))
-  }
+  .make_wulab_scale("colour", type, discrete, na.color, reverse, midpoint, limits, oob, ...)
 }
 
 #' @rdname wulab_colors
 #' @export
 scale_fill_wulab <- function(type = "qualitative-light", discrete = NULL, na.color = "G2", reverse = FALSE, midpoint = NULL, limits = NULL, oob = scales::squish, ...) {
-  if (isTRUE(discrete)) {
-    if (!is.null(limits)) {
-      warning("limits parameter is intended for continuous scales and is ignored for discrete data.")
-    }
-    pal_vec <- .get_wulab_pal(type, reverse)
-    na_val  <- .get_na_color(na.color)
-    ggplot2::discrete_scale(aesthetics = "fill",
-                            palette = .get_pal_fn(type, pal_vec),
-                            na.value = na_val, ...)
-  } else if (isFALSE(discrete)) {
-    pal_vec <- .get_wulab_pal(type, reverse)
-    na_val  <- .get_na_color(na.color)
-    scale_args <- list(...)
-    if (!is.null(limits)) {
-      if (!"limits" %in% names(scale_args)) scale_args$limits <- limits
-      if (!"oob" %in% names(scale_args)) scale_args$oob <- oob
-    }
-
-    if (type == "diverging") {
-      mid_val  <- if (is.null(midpoint)) 0 else midpoint
-      low_col  <- pal_vec[1]
-      mid_col  <- if (length(pal_vec) >= 3) pal_vec[2] else "#ffffff"
-      high_col <- if (length(pal_vec) >= 3) pal_vec[3] else pal_vec[length(pal_vec)]
-      do.call(ggplot2::scale_fill_gradient2,
-              c(list(low = low_col, mid = mid_col, high = high_col,
-                     midpoint = mid_val, na.value = na_val), scale_args))
-    } else {
-      do.call(ggplot2::scale_fill_gradientn,
-              c(list(colors = pal_vec, na.value = na_val), scale_args))
-    }
-  } else {
-    ggplot2::ggproto(NULL, .ScaleWulabAuto, aesthetics = "fill", type = type, na.color = na.color, reverse = reverse, midpoint = midpoint, limits = limits, oob = oob, args = list(...))
-  }
+  .make_wulab_scale("fill", type, discrete, na.color, reverse, midpoint, limits, oob, ...)
 }

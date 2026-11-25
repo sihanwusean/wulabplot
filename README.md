@@ -2,7 +2,7 @@
 
 The `wulabplot` R package is a `ggplot2` plugin that provides specialized themes and saving functions designed to meet the rigorous layout requirements of diverse journals. It enforces a minimalist aesthetic using 6-pt Arial fonts, precise 0.5-pt line weights, and consistent panel sizing across all lab publications for perfect alignment.
 
-For more layout information, please refer to the `plotting standard.ai` Illustrator file.
+For more layout information, please refer to the `plotting standard v1.6.ai` Illustrator file.
 
 ## Features
 
@@ -142,6 +142,15 @@ The standardized color palettes `show_wulab_colors()` since version 0.8.0 are sh
 External users are welcome to use the package as-is under the MIT License, but should do so with the understanding that it is a specialized tool for our specific research context.
 
 ## Changelog
+
+* **Version 0.9.0** - November 25, 2026
+
+  **Bug Fixes & Stability Improvements**:
+
+  * Improved continuous colorbar sizing and alignment in `save_wulab()` so vertical colorbars align flush with the X-axis and panel top, tick labels stay aligned with tick marks, horizontal colorbars orient and center side titles properly, and wide plot titles automatically clear legend titles.
+  * Fixed overflow padding for left- and right-aligned titles in `save_wulab()` and prevented stray `Rplots.pdf` creation in non-interactive sessions.
+  * Preserved root `text` element inheritance in `theme_wulab()` so legend titles, tick labels, subtitles, and captions render reliably across `ggplot2` versions.
+  * Fixed edge cases in `scale_color_wulab()` / `scale_fill_wulab()` (partial palette name matching, `Date`/`POSIXct` continuous auto-detection, custom `name` forwarding, scale reuse via `%+%`, and `ggplot2 3.4+` compatibility) as well as subplot alignment in `show_wulab_colors()`.
 
 * **Version 0.8.0** - September 17, 2026
 

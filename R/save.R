@@ -41,16 +41,18 @@
 #' }
 #'
 #' @examples
+#' \donttest{
 #' library(ggplot2)
 #' p <- ggplot(mtcars, aes(wt, mpg)) +
 #'   geom_point() +
 #'   theme_wulab()
 #'
 #' # Save using filename as first positional argument (matching ggsave)
-#' save_wulab("Figure_1A.pdf", p, type = "2x2")
+#' save_wulab(tempfile(fileext = ".pdf"), p, type = "2x2")
 #'
 #' # Save last_plot() with automatic .pdf extension
-#' save_wulab("Figure_1A", type = "2x2")
+#' save_wulab(tempfile(), type = "2x2")
+#' }
 #'
 #' @export
 save_wulab <- function(filename = NULL,
@@ -125,6 +127,8 @@ save_wulab <- function(filename = NULL,
   }
 
   # 4. Validate Dimensions & Check Missing 'type' Warning
+  is_raw_grob <- inherits(target_p, "gtable") || inherits(target_p, "grob")
+
   dims <- list(
     "2x2"     = c(2, 2),
     "2.58x2"  = c(2.58, 2),
@@ -138,10 +142,17 @@ save_wulab <- function(filename = NULL,
     stop("Wu Lab Error: Provide both custom_width and custom_height for custom sizing.")
   }
 
+  pw <- NULL
+  ph <- NULL
   if (!is.null(custom_width)) {
+    if (!is.numeric(custom_width) || !is.numeric(custom_height) ||
+        length(custom_width) != 1 || length(custom_height) != 1 ||
+        custom_width <= 0 || custom_height <= 0) {
+      stop("Wu Lab Error: custom_width and custom_height must be positive numeric values.")
+    }
     pw <- custom_width
     ph <- custom_height
-  } else {
+  } else if (!is_raw_grob) {
     if (is.null(type)) {
       warning("Wu Lab Warning: 'type' parameter was omitted; defaulting to '2x2' cm. Please specify 'type' explicitly (e.g., type = \"2x2\", \"2.58x2\", \"2x4.9\", \"4.9x2\", \"4.9x4.9\") or provide custom dimensions (custom_width and custom_height).", call. = FALSE)
       type <- "2x2"
@@ -157,43 +168,63 @@ save_wulab <- function(filename = NULL,
     ph <- dims[[type]][2]
   }
 
-  # 5. Process Grob Logic (The "Magic Factor" Sizing)
-  if (inherits(target_p, "gtable") || inherits(target_p, "grob")) {
-    gt <- target_p
-    if (!is.null(custom_width) && !is.null(custom_height)) {
-      fw <- custom_width
-      fh <- custom_height
+  # 5. Process Grob Logic inside a scratch Cairo device (accurate Arial metrics, no stray Rplots.pdf)
+  if (!isTRUE(capabilities("cairo"))) {
+    stop("Wu Lab Error: Cairo graphics support is required for save_wulab() (on macOS, install XQuartz).")
+  }
+
+  scratch_file <- tempfile(fileext = ".pdf")
+  grDevices::cairo_pdf(filename = scratch_file, width = 7, height = 7, family = "Arial")
+  scratch_dev <- grDevices::dev.cur()
+
+  tryCatch({
+    if (is_raw_grob) {
+      gt <- target_p
+      if (!is.null(custom_width) && !is.null(custom_height)) {
+        fw <- custom_width
+        fh <- custom_height
+      } else {
+        fw <- grid::convertWidth(sum(gt$widths), "cm", valueOnly = TRUE)
+        fh <- grid::convertHeight(sum(gt$heights), "cm", valueOnly = TRUE)
+      }
     } else {
+      # Apply native colorbar length before ggplotGrob() so bar, ticks, and labels stay 100% aligned
+      if (isTRUE(match_colorbar)) {
+        target_p <- .apply_colorbar_dimensions(target_p, pw, ph)
+      }
+
+      gt <- ggplot2::ggplotGrob(target_p)
+      panel_indices <- grep("^panel", gt$layout$name)
+
+      if (length(panel_indices) == 0) {
+        stop("The provided object does not contain any ggplot panels.")
+      }
+
+      panel_cols <- unique(gt$layout$l[panel_indices])
+      panel_rows <- unique(gt$layout$t[panel_indices])
+
+      gt$widths[panel_cols]  <- grid::unit(pw, "cm")
+      gt$heights[panel_rows] <- grid::unit(ph, "cm")
+
+      # Align colorbar flush with panel axes and center horizontal colorbar side titles
+      if (isTRUE(match_colorbar)) {
+        gt <- .scale_colorbar_gtable(gt, pw, ph)
+      }
+
+      # Preserve overflow elements (legends, wide titles) so they remain editable in Illustrator
+      if (isTRUE(preserve_overflow)) {
+        gt <- .pad_overflow_gtable(gt)
+      }
+
       fw <- grid::convertWidth(sum(gt$widths), "cm", valueOnly = TRUE)
       fh <- grid::convertHeight(sum(gt$heights), "cm", valueOnly = TRUE)
     }
-  } else {
-    gt <- ggplot2::ggplotGrob(target_p)
-    panel_indices <- grep("^panel", gt$layout$name)
-
-    if (length(panel_indices) == 0) {
-      stop("The provided object does not contain any ggplot panels.")
+  }, finally = {
+    if (scratch_dev %in% grDevices::dev.list()) {
+      grDevices::dev.off(scratch_dev)
     }
-
-    panel_cols <- unique(gt$layout$l[panel_indices])
-    panel_rows <- unique(gt$layout$t[panel_indices])
-
-    gt$widths[panel_cols]  <- grid::unit(pw, "cm")
-    gt$heights[panel_rows] <- grid::unit(ph, "cm")
-
-    # Match colorbar legend dimensions to panel size
-    if (isTRUE(match_colorbar)) {
-      gt <- .scale_colorbar_gtable(gt, pw, ph)
-    }
-
-    # Preserve overflow elements (legends, wide titles) so they remain editable in Illustrator
-    if (isTRUE(preserve_overflow)) {
-      gt <- .pad_overflow_gtable(gt)
-    }
-
-    fw <- grid::convertWidth(sum(gt$widths), "cm", valueOnly = TRUE)
-    fh <- grid::convertHeight(sum(gt$heights), "cm", valueOnly = TRUE)
-  }
+    if (file.exists(scratch_file)) unlink(scratch_file)
+  })
 
   # 6. Open Graphics Device
   fw_in <- fw / 2.54
@@ -210,72 +241,203 @@ save_wulab <- function(filename = NULL,
                     units = "in", res = dpi, compression = "lzw", type = "cairo")
   }
 
-  # Ensure device always closes even if drawing fails
-  on.exit(if (names(dev.cur()) != "null device") grDevices::dev.off(), add = TRUE)
+  # Ensure the exact opened device closes even if drawing fails
+  dev_id <- grDevices::dev.cur()
+  on.exit(if (dev_id %in% grDevices::dev.list()) grDevices::dev.off(dev_id), add = TRUE)
 
   grid::grid.draw(gt)
 
   # 7. Success Messaging
   message(sprintf("Successfully saved plot: %s", target_filename))
-  message(sprintf("  - Individual panel size: %s x %s cm", pw, ph))
+  if (!is_raw_grob) {
+    message(sprintf("  - Individual panel size: %s x %s cm", pw, ph))
+  }
   message(sprintf("  - Total figure size: %.2f x %.2f cm (Format: %s)", fw, fh, toupper(ext)))
 }
 
 # --- INTERNAL COLORBAR SCALING HELPERS ---
 
+.sum_abs_units <- function(u) {
+  keep <- !grepl("null|npc", grid::unitType(u))
+  if (any(keep)) sum(u[keep]) else grid::unit(0, "cm")
+}
+
+.apply_colorbar_dimensions <- function(p, pw, ph) {
+  if (!inherits(p, "ggplot")) return(p)
+
+  # Determine effective legend direction from plot theme
+  th <- ggplot2::theme_get() + p$theme
+  leg_pos <- th$legend.position
+  if (is.character(leg_pos) && length(leg_pos) == 1 && leg_pos == "none") return(p)
+
+  leg_dir <- th$legend.direction
+  if (is.null(leg_dir) || identical(leg_dir, "auto")) {
+    is_horiz <- is.character(leg_pos) && leg_pos[1] %in% c("top", "bottom")
+  } else {
+    is_horiz <- identical(leg_dir, "horizontal")
+  }
+
+  # Inspect built scales to find which colour/fill aesthetics are continuous colorbars
+  built <- ggplot2::ggplot_build(p)
+  target_aesthetics <- character(0)
+  for (sc in built$plot$scales$scales) {
+    aes_match <- intersect(sc$aesthetics, c("colour", "fill"))
+    if (length(aes_match) == 0) next
+    if (isTRUE(sc$is_discrete())) next
+    g_spec <- if (!is.null(p$guides[[aes_match[1]]])) p$guides[[aes_match[1]]] else sc$guide
+    if (identical(g_spec, "none") || identical(g_spec, FALSE)) next
+    target_aesthetics <- unique(c(target_aesthetics, aes_match[1]))
+  }
+
+  if (length(target_aesthetics) == 0) return(p)
+
+  new_guides <- list()
+  for (aes_name in target_aesthetics) {
+    existing <- p$guides[[aes_name]]
+    g_dir <- if (inherits(existing, "guide") && !is.null(existing$direction)) existing$direction else NULL
+    use_horiz <- if (!is.null(g_dir)) identical(g_dir, "horizontal") else is_horiz
+
+    if (inherits(existing, "guide")) {
+      g_mod <- existing
+      if (use_horiz) {
+        g_mod$barwidth <- grid::unit(pw, "cm")
+      } else {
+        g_mod$barheight <- grid::unit(ph, "cm")
+      }
+      new_guides[[aes_name]] <- g_mod
+    } else if (inherits(existing, "Guide")) {
+      # ggplot2 >= 3.5.0 Guide ggproto object
+      g_mod <- ggplot2::ggproto(NULL, existing)
+      g_params <- g_mod$params
+      if (use_horiz) {
+        g_params$theme <- (if (!is.null(g_params$theme)) g_params$theme else ggplot2::theme()) +
+          ggplot2::theme(legend.key.width = grid::unit(pw, "cm"))
+      } else {
+        g_params$theme <- (if (!is.null(g_params$theme)) g_params$theme else ggplot2::theme()) +
+          ggplot2::theme(legend.key.height = grid::unit(ph, "cm"))
+      }
+      g_mod$params <- g_params
+      new_guides[[aes_name]] <- g_mod
+    } else {
+      if (use_horiz) {
+        new_guides[[aes_name]] <- ggplot2::guide_colorbar(barwidth = grid::unit(pw, "cm"))
+      } else {
+        new_guides[[aes_name]] <- ggplot2::guide_colorbar(barheight = grid::unit(ph, "cm"))
+      }
+    }
+  }
+
+  p + do.call(ggplot2::guides, new_guides)
+}
+
 .scale_colorbar_gtable <- function(gt, pw, ph) {
   gbox_indices <- grep("^guide-box", gt$layout$name)
   if (length(gbox_indices) == 0) return(gt)
 
+  panel_idx <- grep("^panel", gt$layout$name)
+  panel_cols <- unique(gt$layout$l[panel_idx])
+  panel_rows <- unique(gt$layout$t[panel_idx])
+
   for (idx in gbox_indices) {
-    gbox_name <- gt$layout$name[idx]
     gbox <- gt$grobs[[idx]]
     if (!inherits(gbox, "gtable")) next
+
+    is_beside_panel <- !(gt$layout$l[idx] %in% panel_cols)
+    is_above_below  <- !(gt$layout$t[idx] %in% panel_rows)
 
     for (i in seq_along(gbox$grobs)) {
       sub_gt <- gbox$grobs[[i]]
       if (!inherits(sub_gt, "gtable")) next
-
-      sub_gt <- .process_single_guide_gt(sub_gt, gbox_name, pw, ph)
+      sub_gt <- .align_colorbar_sub_gt(
+        sub_gt,
+        is_beside_panel = is_beside_panel,
+        is_above_below  = is_above_below
+      )
       gbox$grobs[[i]] <- sub_gt
+      gbox$widths[gbox$layout$l[i]]  <- .sum_abs_units(sub_gt$widths)
+      gbox$heights[gbox$layout$t[i]] <- .sum_abs_units(sub_gt$heights)
     }
 
     gt$grobs[[idx]] <- gbox
+
+    # If a vertical colorbar's legend title extends above panel_row, check whether
+    # a wide plot title horizontally overlaps the guide-box; if so, lift the title.
+    if (is_beside_panel) {
+      gbox_h <- grid::convertHeight(.sum_abs_units(gbox$heights), "cm", valueOnly = TRUE)
+      panel_h <- grid::convertHeight(sum(gt$heights[panel_rows]), "cm", valueOnly = TRUE)
+      overhang_top <- max(0, (gbox_h - panel_h) / 2)
+      title_idx <- which(gt$layout$name == "title")
+      if (overhang_top > 0.05 && length(title_idx) > 0) {
+        tg <- gt$grobs[[title_idx[1]]]
+        if (!is.null(tg) && !inherits(tg, "zeroGrob") && inherits(tg, "titleGrob") && length(tg$children) > 0) {
+          col_w <- vapply(seq_along(gt$widths), function(j) grid::convertWidth(gt$widths[j], "cm", valueOnly = TRUE), numeric(1))
+          col_l <- c(0, cumsum(col_w)[-length(col_w)])
+          col_r <- cumsum(col_w)
+          tw <- grid::convertWidth(grid::grobWidth(tg$children[[1]]), "cm", valueOnly = TRUE)
+          hj <- if (!is.null(tg$children[[1]]$hjust)) as.numeric(tg$children[[1]]$hjust) else 0.5
+          tl_cell <- col_l[gt$layout$l[title_idx[1]]]
+          tr_cell <- col_r[gt$layout$r[title_idx[1]]]
+          anchor_x <- tl_cell + hj * (tr_cell - tl_cell)
+          title_l <- anchor_x - hj * tw
+          title_r <- anchor_x + (1 - hj) * tw
+          guide_l <- col_l[gt$layout$l[idx]]
+          guide_r <- col_r[gt$layout$r[idx]]
+          if ((title_r + 0.08) > guide_l && (title_l - 0.08) < guide_r) {
+            t_row <- gt$layout$t[title_idx[1]]
+            gt <- gtable::gtable_add_rows(gt, heights = grid::unit(overhang_top, "cm"), pos = t_row)
+          }
+        }
+      }
+    }
   }
   return(gt)
 }
 
-.process_single_guide_gt <- function(gtbl, gbox_name, pw, ph) {
+.align_colorbar_sub_gt <- function(gtbl, is_beside_panel = TRUE, is_above_below = FALSE) {
   bar_idx <- which(gtbl$layout$name == "bar")
   if (length(bar_idx) > 0) {
+    bar_idx <- bar_idx[1]
     bar_row <- gtbl$layout$t[bar_idx]
     bar_col <- gtbl$layout$l[bar_idx]
+    bar_w <- grid::convertWidth(gtbl$widths[bar_col], "cm", valueOnly = TRUE)
+    bar_h <- grid::convertHeight(gtbl$heights[bar_row], "cm", valueOnly = TRUE)
 
-    is_vertical <- grepl("right|left", gbox_name) || (length(gtbl$heights) > length(gtbl$widths))
-
-    if (is_vertical) {
-      gtbl$heights[bar_row] <- grid::unit(ph, "cm")
-      top_space <- sum(gtbl$heights[seq_len(bar_row - 1)])
-      bot_rows <- (bar_row + 1):length(gtbl$heights)
-      if (length(bot_rows) > 0) {
-        gtbl$heights[bot_rows[length(bot_rows)]] <- top_space
-      } else {
-        gtbl <- gtable::gtable_add_rows(gtbl, heights = top_space, pos = -1)
+    if (bar_h >= bar_w) {
+      # Vertical colorbar beside panel: match bottom padding to top space so
+      # bar bottom aligns flush with x-axis and bar top aligns flush with panel top
+      if (is_beside_panel) {
+        top_space <- if (bar_row > 1) sum(gtbl$heights[seq_len(bar_row - 1)]) else grid::unit(0, "cm")
+        if (bar_row < length(gtbl$heights)) {
+          gtbl$heights[length(gtbl$heights)] <- top_space
+        } else {
+          gtbl <- gtable::gtable_add_rows(gtbl, heights = top_space, pos = -1)
+        }
       }
     } else {
-      gtbl$widths[bar_col] <- grid::unit(pw, "cm")
-      left_space <- sum(gtbl$widths[seq_len(bar_col - 1)])
-      right_cols <- (bar_col + 1):length(gtbl$widths)
-      if (length(right_cols) > 0) {
-        gtbl$widths[right_cols[length(right_cols)]] <- left_space
-      } else {
-        gtbl <- gtable::gtable_add_cols(gtbl, widths = left_space, pos = -1)
+      # Horizontal colorbar: center side title vertically on the bar itself
+      title_idx <- which(gtbl$layout$name == "title")
+      if (length(title_idx) > 0 && gtbl$layout$l[title_idx[1]] != bar_col) {
+        gtbl$layout$t[title_idx[1]] <- bar_row
+        gtbl$layout$b[title_idx[1]] <- bar_row
+      }
+      # If horizontal colorbar sits above/below panel, balance left/right padding
+      if (is_above_below) {
+        left_space <- if (bar_col > 1) sum(gtbl$widths[seq_len(bar_col - 1)]) else grid::unit(0, "cm")
+        if (bar_col < length(gtbl$widths)) {
+          gtbl$widths[length(gtbl$widths)] <- left_space
+        } else {
+          gtbl <- gtable::gtable_add_cols(gtbl, widths = left_space, pos = -1)
+        }
       }
     }
   } else {
     for (j in seq_along(gtbl$grobs)) {
       if (inherits(gtbl$grobs[[j]], "gtable")) {
-        gtbl$grobs[[j]] <- .process_single_guide_gt(gtbl$grobs[[j]], gbox_name, pw, ph)
+        gtbl$grobs[[j]] <- .align_colorbar_sub_gt(
+          gtbl$grobs[[j]],
+          is_beside_panel = is_beside_panel,
+          is_above_below  = is_above_below
+        )
       }
     }
   }
@@ -346,16 +508,16 @@ save_wulab <- function(filename = NULL,
     r_col <- gt$layout$r[i]
     cell_l <- col_lefts[l_col]
     cell_r <- col_rights[r_col]
-    cell_mid_x <- (cell_l + cell_r) / 2
 
-    # Check horizontal bounds
+    # Check horizontal bounds using true hjust anchor
     if (gw > (cell_r - cell_l)) {
       hjust <- 0.5
       if (inherits(g, "titleGrob") && length(g$children) > 0 && !is.null(g$children[[1]]$hjust)) {
         hjust <- as.numeric(g$children[[1]]$hjust)
       }
-      grob_l <- cell_mid_x - hjust * gw
-      grob_r <- cell_mid_x + (1 - hjust) * gw
+      anchor_x <- cell_l + hjust * (cell_r - cell_l)
+      grob_l <- anchor_x - hjust * gw
+      grob_r <- anchor_x + (1 - hjust) * gw
       if (grob_l < 0) max_overflow_l <- max(max_overflow_l, -grob_l)
       if (grob_r > total_w) max_overflow_r <- max(max_overflow_r, grob_r - total_w)
     }
@@ -364,16 +526,16 @@ save_wulab <- function(filename = NULL,
     b_row <- gt$layout$b[i]
     cell_t <- row_tops[t_row]
     cell_b <- row_bottoms[b_row]
-    cell_mid_y <- (cell_t + cell_b) / 2
 
-    # Check vertical bounds
+    # Check vertical bounds using true vjust anchor
     if (gh > (cell_b - cell_t)) {
       vjust <- 0.5
       if (inherits(g, "titleGrob") && length(g$children) > 0 && !is.null(g$children[[1]]$vjust)) {
         vjust <- as.numeric(g$children[[1]]$vjust)
       }
-      grob_t <- cell_mid_y - (1 - vjust) * gh
-      grob_b <- cell_mid_y + vjust * gh
+      anchor_y <- cell_b - vjust * (cell_b - cell_t)
+      grob_t <- anchor_y - (1 - vjust) * gh
+      grob_b <- anchor_y + vjust * gh
       if (grob_t < 0) max_overflow_t <- max(max_overflow_t, -grob_t)
       if (grob_b > total_h) max_overflow_b <- max(max_overflow_b, grob_b - total_h)
     }
