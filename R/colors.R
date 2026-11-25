@@ -453,30 +453,38 @@ show_wulab_colors <- function(filename = NULL, dpi = 300) {
     ) +
     sub_theme
 
-  # Stack all 6 subplots vertically.
-  g1 <- ggplot2::ggplotGrob(p1)
-  g2 <- ggplot2::ggplotGrob(p2)
-  g3 <- ggplot2::ggplotGrob(p3)
-  g4 <- ggplot2::ggplotGrob(p4)
-  g5 <- ggplot2::ggplotGrob(p5)
-  g6 <- ggplot2::ggplotGrob(p6)
-
-  grobs <- list(g1, g2, g3, g4, g5, g6)
-  max_width <- do.call(grid::unit.pmax, lapply(grobs, function(g) g$widths))
-  for (i in seq_along(grobs)) {
-    grobs[[i]]$widths <- max_width
+  # Stack all 6 subplots vertically (build grobs without triggering premature device open)
+  opened_null <- FALSE
+  if (grDevices::dev.cur() == 1L) {
+    grDevices::pdf(NULL)
+    null_dev <- grDevices::dev.cur()
+    opened_null <- TRUE
   }
+  tryCatch({
+    g1 <- ggplot2::ggplotGrob(p1)
+    g2 <- ggplot2::ggplotGrob(p2)
+    g3 <- ggplot2::ggplotGrob(p3)
+    g4 <- ggplot2::ggplotGrob(p4)
+    g5 <- ggplot2::ggplotGrob(p5)
+    g6 <- ggplot2::ggplotGrob(p6)
+  }, finally = {
+    if (opened_null && null_dev %in% grDevices::dev.list()) {
+      grDevices::dev.off(null_dev)
+    }
+  })
 
-  p1_panel_row <- grobs[[1]]$layout$t[grobs[[1]]$layout$name == "panel"]
-  grobs[[1]]$heights[p1_panel_row] <- grid::unit(1.25, "null")
+  p1_panel_row <- g1$layout$t[g1$layout$name == "panel"]
+  g1$heights[p1_panel_row] <- grid::unit(1.25, "null")
 
-  p4_panel_row <- grobs[[4]]$layout$t[grobs[[4]]$layout$name == "panel"]
-  grobs[[4]]$heights[p4_panel_row] <- grid::unit(1.15, "null")
+  p4_panel_row <- g4$layout$t[g4$layout$name == "panel"]
+  g4$heights[p4_panel_row] <- grid::unit(1.15, "null")
 
-  p5_panel_row <- grobs[[5]]$layout$t[grobs[[5]]$layout$name == "panel"]
-  grobs[[5]]$heights[p5_panel_row] <- grid::unit(1.15, "null")
+  p5_panel_row <- g5$layout$t[g5$layout$name == "panel"]
+  g5$heights[p5_panel_row] <- grid::unit(1.15, "null")
 
-  stacked_gt <- do.call(rbind, grobs)
+  # All 6 subplots share identical sub_theme & blank axes; size = "first" avoids
+  # deeply nested unit.pmax trees that can overflow RStudioGD's C stack.
+  stacked_gt <- rbind(g1, g2, g3, g4, g5, g6, size = "first")
 
   # Create standalone top title grob for the entire page
   title_grob <- grid::textGrob(
