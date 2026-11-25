@@ -168,77 +168,122 @@ save_wulab <- function(filename = NULL,
     ph <- dims[[type]][2]
   }
 
-  # 5. Process Grob Logic inside a scratch Cairo device (accurate Arial metrics, no stray Rplots.pdf)
-  if (!isTRUE(capabilities("cairo"))) {
-    stop("Wu Lab Error: Cairo graphics support is required for save_wulab() (on macOS, install XQuartz).")
-  }
-
-  scratch_file <- tempfile(fileext = ".pdf")
-  grDevices::cairo_pdf(filename = scratch_file, width = 7, height = 7, family = "Arial")
+  # 5. Process Grob Logic inside a scratch null device (no Cairo DLL needed, no stray Rplots.pdf)
+  grDevices::pdf(NULL)
   scratch_dev <- grDevices::dev.cur()
 
   tryCatch({
-    if (is_raw_grob) {
-      gt <- target_p
-      if (!is.null(custom_width) && !is.null(custom_height)) {
-        fw <- custom_width
-        fh <- custom_height
+    suppressWarnings({
+      if (is_raw_grob) {
+        gt <- target_p
+        if (!is.null(custom_width) && !is.null(custom_height)) {
+          fw <- custom_width
+          fh <- custom_height
+        } else {
+          fw <- grid::convertWidth(sum(gt$widths), "cm", valueOnly = TRUE)
+          fh <- grid::convertHeight(sum(gt$heights), "cm", valueOnly = TRUE)
+        }
       } else {
+        # Apply native colorbar length before ggplotGrob() so bar, ticks, and labels stay 100% aligned
+        if (isTRUE(match_colorbar)) {
+          target_p <- .apply_colorbar_dimensions(target_p, pw, ph)
+        }
+
+        gt <- ggplot2::ggplotGrob(target_p)
+        panel_indices <- grep("^panel", gt$layout$name)
+
+        if (length(panel_indices) == 0) {
+          stop("The provided object does not contain any ggplot panels.")
+        }
+
+        panel_cols <- unique(gt$layout$l[panel_indices])
+        panel_rows <- unique(gt$layout$t[panel_indices])
+
+        gt$widths[panel_cols]  <- grid::unit(pw, "cm")
+        gt$heights[panel_rows] <- grid::unit(ph, "cm")
+
+        # Align colorbar flush with panel axes and center horizontal colorbar side titles
+        if (isTRUE(match_colorbar)) {
+          gt <- .scale_colorbar_gtable(gt, pw, ph)
+        }
+
+        # Preserve overflow elements (legends, wide titles) so they remain editable in Illustrator
+        if (isTRUE(preserve_overflow)) {
+          gt <- .pad_overflow_gtable(gt)
+        }
+
         fw <- grid::convertWidth(sum(gt$widths), "cm", valueOnly = TRUE)
         fh <- grid::convertHeight(sum(gt$heights), "cm", valueOnly = TRUE)
       }
-    } else {
-      # Apply native colorbar length before ggplotGrob() so bar, ticks, and labels stay 100% aligned
-      if (isTRUE(match_colorbar)) {
-        target_p <- .apply_colorbar_dimensions(target_p, pw, ph)
-      }
-
-      gt <- ggplot2::ggplotGrob(target_p)
-      panel_indices <- grep("^panel", gt$layout$name)
-
-      if (length(panel_indices) == 0) {
-        stop("The provided object does not contain any ggplot panels.")
-      }
-
-      panel_cols <- unique(gt$layout$l[panel_indices])
-      panel_rows <- unique(gt$layout$t[panel_indices])
-
-      gt$widths[panel_cols]  <- grid::unit(pw, "cm")
-      gt$heights[panel_rows] <- grid::unit(ph, "cm")
-
-      # Align colorbar flush with panel axes and center horizontal colorbar side titles
-      if (isTRUE(match_colorbar)) {
-        gt <- .scale_colorbar_gtable(gt, pw, ph)
-      }
-
-      # Preserve overflow elements (legends, wide titles) so they remain editable in Illustrator
-      if (isTRUE(preserve_overflow)) {
-        gt <- .pad_overflow_gtable(gt)
-      }
-
-      fw <- grid::convertWidth(sum(gt$widths), "cm", valueOnly = TRUE)
-      fh <- grid::convertHeight(sum(gt$heights), "cm", valueOnly = TRUE)
-    }
+    })
   }, finally = {
     if (scratch_dev %in% grDevices::dev.list()) {
       grDevices::dev.off(scratch_dev)
     }
-    if (file.exists(scratch_file)) unlink(scratch_file)
   })
 
-  # 6. Open Graphics Device
+  # 6. Open Graphics Device (prefer Cairo; fall back cleanly to Quartz on macOS or default device)
   fw_in <- fw / 2.54
   fh_in <- fh / 2.54
+  is_macos <- identical(Sys.info()[["sysname"]], "Darwin")
+  prev_dev <- grDevices::dev.cur()
 
-  if (ext == "pdf") {
-    grDevices::cairo_pdf(filename = target_filename, width = fw_in, height = fh_in,
-                         family = "Arial", bg = "transparent")
-  } else if (ext == "png") {
-    grDevices::png(filename = target_filename, width = fw_in, height = fh_in,
-                   units = "in", res = dpi, bg = "transparent", type = "cairo")
-  } else if (ext %in% c("tiff", "tif")) {
-    grDevices::tiff(filename = target_filename, width = fw_in, height = fh_in,
-                    units = "in", res = dpi, compression = "lzw", type = "cairo")
+  open_cairo <- function() {
+    if (ext == "pdf") {
+      grDevices::cairo_pdf(filename = target_filename, width = fw_in, height = fh_in,
+                           family = "Arial", bg = "transparent")
+    } else if (ext == "png") {
+      grDevices::png(filename = target_filename, width = fw_in, height = fh_in,
+                     units = "in", res = dpi, bg = "transparent", type = "cairo")
+    } else if (ext %in% c("tiff", "tif")) {
+      grDevices::tiff(filename = target_filename, width = fw_in, height = fh_in,
+                      units = "in", res = dpi, compression = "lzw", type = "cairo")
+    }
+  }
+
+  cairo_ok <- FALSE
+  if (isTRUE(capabilities("cairo"))) {
+    tryCatch({
+      open_cairo()
+      cairo_ok <- (grDevices::dev.cur() != prev_dev)
+    }, warning = function(w) {
+      if (grepl("cairo", conditionMessage(w), ignore.case = TRUE)) {
+        if (grDevices::dev.cur() != prev_dev) grDevices::dev.off()
+      }
+    }, error = function(e) {
+      if (grDevices::dev.cur() != prev_dev) grDevices::dev.off()
+    })
+  }
+
+  if (!cairo_ok) {
+    if (is_macos) {
+      warning("Wu Lab Note: Cairo DLL unavailable (XQuartz may need reinstall). Falling back to native macOS Quartz device.", call. = FALSE)
+      if (ext == "pdf") {
+        grDevices::quartz(type = "pdf", file = target_filename, width = fw_in, height = fh_in,
+                          family = "Arial", bg = "transparent")
+      } else if (ext == "png") {
+        grDevices::png(filename = target_filename, width = fw_in, height = fh_in,
+                       units = "in", res = dpi, bg = "transparent", type = "quartz")
+      } else if (ext %in% c("tiff", "tif")) {
+        grDevices::tiff(filename = target_filename, width = fw_in, height = fh_in,
+                        units = "in", res = dpi, compression = "lzw", type = "quartz")
+      }
+    } else {
+      warning("Wu Lab Note: Cairo graphics unavailable; falling back to default R graphics device.", call. = FALSE)
+      if (ext == "pdf") {
+        grDevices::pdf(file = target_filename, width = fw_in, height = fh_in, bg = "transparent")
+      } else if (ext == "png") {
+        grDevices::png(filename = target_filename, width = fw_in, height = fh_in,
+                       units = "in", res = dpi, bg = "transparent")
+      } else if (ext %in% c("tiff", "tif")) {
+        grDevices::tiff(filename = target_filename, width = fw_in, height = fh_in,
+                        units = "in", res = dpi, compression = "lzw")
+      }
+    }
+  }
+
+  if (grDevices::dev.cur() == prev_dev) {
+    stop("Wu Lab Error: Failed to open graphics device for '", target_filename, "'.")
   }
 
   # Ensure the exact opened device closes even if drawing fails

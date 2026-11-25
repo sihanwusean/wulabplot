@@ -504,14 +504,20 @@ show_wulab_colors <- function(filename = NULL, dpi = 300) {
   # Add page margins around the entire Letter page
   final_gtable <- gtable::gtable_add_padding(final_gtable, grid::unit(c(0.25, 0.45, 0.25, 0.45), "in"))
 
-  # Draw directly to active graphics device (e.g. RStudio Plots pane)
-  tryCatch({
-    grid::grid.newpage()
-    grid::grid.draw(final_gtable)
-  }, error = function(e) invisible(NULL))
-
   if (!is.null(filename)) {
     save_wulab(filename, final_gtable, custom_width = 21.59, custom_height = 27.94, dpi = dpi)
+  } else {
+    # Draw directly to active graphics device (e.g. RStudio Plots pane)
+    tryCatch({
+      grid::grid.newpage()
+      grid::grid.draw(final_gtable)
+    }, error = function(e) {
+      warning(
+        "Wu Lab Note: Could not draw to the active graphics device (", conditionMessage(e), "). ",
+        "If using RStudio on macOS, try switching Tools -> Global Options -> General -> Graphics -> Backend to AGG or Quartz.",
+        call. = FALSE
+      )
+    })
   }
 
   invisible(final_gtable)
