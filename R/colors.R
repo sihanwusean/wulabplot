@@ -461,12 +461,14 @@ show_wulab_colors <- function(filename = NULL, dpi = 300) {
     opened_null <- TRUE
   }
   tryCatch({
-    g1 <- ggplot2::ggplotGrob(p1)
-    g2 <- ggplot2::ggplotGrob(p2)
-    g3 <- ggplot2::ggplotGrob(p3)
-    g4 <- ggplot2::ggplotGrob(p4)
-    g5 <- ggplot2::ggplotGrob(p5)
-    g6 <- ggplot2::ggplotGrob(p6)
+    suppressWarnings({
+      g1 <- ggplot2::ggplotGrob(p1)
+      g2 <- ggplot2::ggplotGrob(p2)
+      g3 <- ggplot2::ggplotGrob(p3)
+      g4 <- ggplot2::ggplotGrob(p4)
+      g5 <- ggplot2::ggplotGrob(p5)
+      g6 <- ggplot2::ggplotGrob(p6)
+    })
   }, finally = {
     if (opened_null && null_dev %in% grDevices::dev.list()) {
       grDevices::dev.off(null_dev)
