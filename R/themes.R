@@ -23,11 +23,15 @@
 #'   \item \bold{Facet Strips}: 6 pt Plain Arial
 #' }
 #'
+#' @param base_size (Optional) Numeric. Base font size in pt (default = 6).
+#' @param base_family (Optional) Character. Base font family (default = \code{"Arial"}).
+#' @param base_linewidth_pt (Optional) Numeric. Target axis/tick line weight in pt for vector software (default = 0.5).
+#'
 #' @return A ggplot2 theme object.
 #' @importFrom ggplot2 theme_classic theme element_text element_line element_blank unit margin %+replace%
-#' @export
 #'
 #' @examples
+#' \donttest{
 #' library(ggplot2)
 #'
 #' # Apply the theme to a basic plot
@@ -35,25 +39,23 @@
 #'   geom_point() +
 #'   labs(title = "Figure 1A", x = "Weight", y = "MPG") +
 #'   theme_wulab()
+#' }
 #'
 #' @export
-theme_wulab <- function() {
+theme_wulab <- function(base_size = 6, base_family = "Arial", base_linewidth_pt = 0.5) {
   # The "Magic Factor":
-  # To get 0.5 pt in Illustrator, we need to account for R's internal
-  # scaling (96/72.27). 0.5 * (96 / 72.27) / ggplot2::.pt approx 0.233mm
-  # A simpler robust way for theme lines to be 0.5pt in Illustrator:
-  target_line_pt <- 0.5 * (96 / 72) # Adjusting for DPI scaling
-  line_size_mm <- target_line_pt / 2.845276
+  # To get 0.5 pt in Illustrator, account for R's internal 96/72 DPI scaling.
+  target_line_pt <- base_linewidth_pt * (96 / 72)
+  line_size_mm <- target_line_pt / ggplot2::.pt
 
-  ggplot2::theme_classic(base_size = 6, base_family = "Arial") %+replace%
+  ggplot2::theme_classic(base_size = base_size, base_family = base_family) %+replace%
     ggplot2::theme(
-      # Text settings
-      text = ggplot2::element_text(family = "Arial", size = 6),
-      axis.title = ggplot2::element_text(size = 6, color = "black"),
-      axis.text = ggplot2::element_text(size = 6, color = "black"),
-      legend.text = ggplot2::element_text(size = 6),
+      # Text settings (root `text` is preserved completely from theme_classic)
+      axis.title = ggplot2::element_text(size = base_size, color = "black"),
+      axis.text = ggplot2::element_text(size = base_size, color = "black"),
+      legend.text = ggplot2::element_text(size = base_size),
       plot.title = ggplot2::element_text(
-        size = 6,
+        size = base_size,
         face = "plain",
         hjust = 0.5,
         margin = ggplot2::margin(b = 3.5, unit = "pt")
@@ -75,7 +77,7 @@ theme_wulab <- function() {
       legend.margin = ggplot2::margin(2, 2, 2, 2),
       strip.background = ggplot2::element_blank(),
       strip.text = ggplot2::element_text(
-        size = 6,
+        size = base_size,
         face = "plain",
         margin = ggplot2::margin(b = 2.5, t = 2.5, unit = "pt")
       )

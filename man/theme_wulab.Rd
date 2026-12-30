@@ -4,7 +4,14 @@
 \alias{theme_wulab}
 \title{Wu Lab Standardized ggplot2 Theme}
 \usage{
-theme_wulab()
+theme_wulab(base_size = 6, base_family = "Arial", base_linewidth_pt = 0.5)
+}
+\arguments{
+\item{base_size}{(Optional) Numeric. Base font size in pt (default = 6).}
+
+\item{base_family}{(Optional) Character. Base font family (default = \code{"Arial"}).}
+
+\item{base_linewidth_pt}{(Optional) Numeric. Target axis/tick line weight in pt for vector software (default = 0.5).}
 }
 \value{
 A ggplot2 theme object.
@@ -35,6 +42,7 @@ in vector software.
 }
 
 \examples{
+\donttest{
 library(ggplot2)
 
 # Apply the theme to a basic plot
@@ -42,5 +50,6 @@ ggplot(mtcars, aes(x = wt, y = mpg)) +
   geom_point() +
   labs(title = "Figure 1A", x = "Weight", y = "MPG") +
   theme_wulab()
+}
 
 }

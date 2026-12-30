@@ -2,3 +2,8 @@
 ^\.Rproj\.user$
 ^\.positai$
 ^\.claude$
+^Example_images$
+^Examples\.R$
+^plotting standard.*\.ai$
+^wulab_palettes.*\.pdf$
+^README\.md$
